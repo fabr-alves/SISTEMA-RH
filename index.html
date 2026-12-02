@@ -1001,14 +1001,14 @@
                 if (selected.decision === 'approved' && (scale.data()?.records || []).some(item => item.id !== record.id && item.employee === record.employee && item.date === record.off && item.state !== 'cancelled')) throw Error('O funcionário está convocado na data da folga. Recuse este pedido ou ajuste a convocação conflitante.');
                 tx.update(ref, { status: selected.decision, decidedBy: user.uid, decidedEmail: user.email, decidedAt: firebase.firestore.FieldValue.serverTimestamp(), decisionReason: note });
               });
-              setFeedback(selected.decision === 'approved' ? 'Exceção aprovada.' : 'Exceção recusada.');setSelected(null);setReason('');
+              setFeedback(selected.decision === 'approved' ? 'Folga aprovada.' : 'Folga recusada.');setSelected(null);setReason('');
             } catch (error) {
               setFeedback(error.code ? 'Não foi possível registrar a decisão. Confira a conexão e a permissão da conta.' : error.message);
             } finally { setBusy(false); }
           };
           return <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold text-gray-900">Exceções de escala</h2><button type="button" className="font-semibold text-blue-800 underline" onClick={onOpenScale}>Abrir Controle de Escala</button></div>
-            <p role="status" className="mt-2">{status === 'loading' ? 'Consultando pedidos…' : status === 'error' ? 'Não foi possível consultar os pedidos no Firebase.' : status === 'offline' ? 'Sem confirmação do Firebase. Reconecte para decidir.' : requests.length ? `${requests.length} pedido(s) de exceção aguardando sua análise.` : 'Nenhuma exceção pendente.'}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold text-gray-900">Aprovações de folga</h2><button type="button" className="font-semibold text-blue-800 underline" onClick={onOpenScale}>Abrir Controle de Escala</button></div>
+            <p role="status" className="mt-2">{status === 'loading' ? 'Consultando pedidos…' : status === 'error' ? 'Não foi possível consultar os pedidos no Firebase.' : status === 'offline' ? 'Sem confirmação do Firebase. Reconecte para decidir.' : requests.length ? `${requests.length} pedido(s) de folga aguardando sua análise.` : 'Nenhuma folga pendente de aprovação.'}</p>
             {requests.map(item => <article key={item.id} className="mt-3 rounded-lg border border-amber-200 bg-white p-3">
               <p><strong>{item.employeeName}</strong> · Turno {item.shift} · Folga em {date(item.offDate)} · Trabalho em {date(item.workDate)}</p>
               <p className="mt-1 whitespace-pre-wrap text-gray-700">Motivo: {item.reason}</p>
