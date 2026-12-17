@@ -1,13 +1,13 @@
 const PRESENCE_LABELS={pending:'Aguardando conferência',absence:'Falta confirmada',medical:'Atestado',leave:'Troca por folga',clock:'Esquecimento de ponto',other:'Outro motivo'};
-function presenceRows(employees,dataset,date,reviews){
+function presenceRows(employees,dataset,date,reviews,justifications=new Map()){
  const imported=!!dataset?.dates?.includes(date),counts=dataset?.days?.[date]?.employees||{};
  const result=[];const ids=new Set();
  for(const employee of employees){
   if(!employee||employee.id==null||String(employee.status||'').trim().toLowerCase()==='inativo')continue;
   const id=String(employee.id);if(ids.has(id))continue;ids.add(id);
   if(employee.admissionDate&&/^\d{4}-\d{2}-\d{2}$/.test(employee.admissionDate)&&employee.admissionDate>date)continue;
-  const evidence=counts[id],review=reviews.get(id),count=evidence?.count||0;
-  result.push({id,name:String(employee.name||id),shift:String(employee.shift||'Geral'),count,times:evidence?.times||[],imported,signal:!imported?'Sem arquivo para esta data':!count?'Sem batidas':count===1?'Uma batida — conferir':count%2?'Batidas ímpares — conferir':'Batidas encontradas',pending:imported&&(!count||count%2===1),decision:review?.decision||'pending',review});
+  const evidence=counts[id],review=reviews.get(id),count=evidence?.count||0,systemInfo=justifications.get(id)||[];
+  result.push({systemInfo,justified:systemInfo.some(info=>info.coversDay!==false),id,name:String(employee.name||id),shift:String(employee.shift||'Geral'),count,times:evidence?.times||[],imported,signal:!imported?'Sem arquivo para esta data':!count?'Sem batidas':count===1?'Uma batida — conferir':count%2?'Batidas ímpares — conferir':'Batidas encontradas',pending:imported&&(!count||count%2===1),decision:review?.decision||'pending',review});
  }
  return result.sort((a,b)=>a.shift.localeCompare(b.shift,'pt-BR')||a.name.localeCompare(b.name,'pt-BR'));
 }
@@ -33,3 +33,32 @@ function presenceStore(mode,action){return new Promise((resolve,reject)=>{
   tx.oncomplete=()=>{db.close();resolve(operation.result)};tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||Error('Não foi possível acessar o resumo de ponto.'))};
  };
 })}
+
+function presenceJustifications(rh,date,scale,requests){
+ const result=new Map();
+ const add=(id,label,source,coversDay=true)=>{if(id==null)return;const key=String(id),list=result.get(key)||[];if(!list.some(item=>item.label===label&&item.source===source))list.push({label,source,coversDay});result.set(key,list)};
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return result;
+ for(const vacation of rh?.vacations||[]){
+  if(vacation&&(!vacation.status||vacation.status==='APROVADA')&&vacation.inicio<=date&&vacation.fim>=date)add(vacation.funcId,'Férias','Mapa de Férias · '+vacation.inicio.split('-').reverse().join('/')+' a '+vacation.fim.split('-').reverse().join('/'));
+ }
+ const labels={FE:'Férias',INSS:'Afastado — INSS',ATS:'Atestado registrado',ATSC:'Atestado de comparecimento — conferir período',LP:'Licença-paternidade',LM:'Licença-maternidade',FG:'Folga registrada'};
+ for(const [id,value]of Object.entries(rh?.records?.[date]||{})){
+  const statuses=Array.isArray(value)?value:typeof value==='string'?[value]:[];
+  for(const status of statuses){const code=String(status).split(':')[0].trim();if(labels[code])add(id,labels[code],'Folha de ocorrências do RH',code!=='ATSC')}
+ }
+ const employees=new Map((scale?.employees||[]).filter(Boolean).map(employee=>[String(employee.id),employee]));
+ const requestMap=requests instanceof Map?requests:new Map((requests||[]).map(request=>[request.id,request]));
+ for(const record of scale?.records||[]){
+  if(!record||record.choice!=='leave'||record.off!==date)continue;
+  let approved=false;
+  if(record.coverageRequestId){
+   const decision=requestMap.get(record.coverageRequestId);
+   approved=record.state==='pending'&&decision?.status==='approved'&&decision.recordId===record.id&&String(decision.employeeId)===String(record.employee)&&decision.shift===record.shift&&decision.workDate===record.date&&decision.offDate===record.off;
+  }else approved=!record.requiresLeaveApproval&&['approved','exception'].includes(record.state);
+  if(!approved)continue;
+  const employee=employees.get(String(record.employee)),rhId=employee?.rhId??employee?.code;
+  if(rhId==null||!String(rhId).trim())continue;
+  add(rhId,'Folga aprovada','Controle de Escala · trabalho em '+record.date.split('-').reverse().join('/'));
+ }
+ return result;
+}
