@@ -62,3 +62,12 @@ function presenceJustifications(rh,date,scale,requests){
  }
  return result;
 }
+
+function presencePendingSummary(employees,dataset,date,reviews,rh,scale,requests){
+ const justifications=presenceJustifications(rh,date,scale,requests);
+ const rows=presenceRows(employees,dataset,date,reviews,justifications);
+ const counts=new Map();
+ for(const row of rows){if(!counts.has(row.shift))counts.set(row.shift,0);if(row.pending&&!row.justified&&row.decision==='pending')counts.set(row.shift,counts.get(row.shift)+1)}
+ const byShift=[...counts].map(([shift,count])=>({shift,count})).sort((a,b)=>a.shift.localeCompare(b.shift,'pt-BR'));
+ return {total:byShift.reduce((sum,item)=>sum+item.count,0),byShift};
+}

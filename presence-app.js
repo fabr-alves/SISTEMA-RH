@@ -36,6 +36,18 @@ function subscribeAbsenceSources(){
  renderAbsenceStatus();
 }
 
+let handledPresenceOpenRequest='';
+function applyPresenceOpenRequest(){
+ if(saving)return false;
+ let request;try{request=JSON.parse(localStorage.getItem('csva_presence_open_request'))}catch{return false}
+ if(!request||request.requestId===handledPresenceOpenRequest||!/^\d{4}-\d{2}-\d{2}$/.test(request.date)||!String(request.requestId).includes('-'))return false;
+ const created=Number(String(request.requestId).split('-')[0]);if(!Number.isFinite(created)||Math.abs(Date.now()-created)>10*60*1000)return false;
+ handledPresenceOpenRequest=request.requestId;
+ $('date').value=request.date;$('filter').value='pending';$('search').value='';
+ const shift=String(request.shift||'');$('shift').value=[...$('shift').options].some(option=>option.value===shift)?shift:'';
+ $('complete').checked=false;page=1;subscribeReviews();return true;
+}
+
 function loadRoster(){try{const value=JSON.parse(localStorage.getItem('csva_employees_v5'));employees=Array.isArray(value)?value:[]}catch{employees=[]}
  const old=$('shift').value,shifts=[...new Set(employees.map(employee=>String(employee.shift||'Geral')))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
  $('shift').innerHTML='<option value="">Todos os turnos</option>'+shifts.map(shift=>`<option value="${esc(shift)}">${esc(shift)}</option>`).join('');if(shifts.includes(old))$('shift').value=old;
@@ -43,7 +55,7 @@ function loadRoster(){try{const value=JSON.parse(localStorage.getItem('csva_empl
 async function loadImport(){
  try{const previous=dataset?.revision;dataset=await presenceStore('readonly',store=>store.get('latest'))||null;
   if(previous!==dataset?.revision){$('complete').checked=false;page=1}
-  if(!$('date').value&&dataset?.dates?.length){$('date').value=dataset.dates.at(-1);subscribeReviews()}
+  if(!applyPresenceOpenRequest()&&!$('date').value&&dataset?.dates?.length){$('date').value=dataset.dates.at(-1);subscribeReviews()}
   $('importStatus').textContent=dataset?'Última importação: '+new Date(dataset.importedAt).toLocaleString('pt-BR')+' · '+dataset.source+' · '+dataset.dates.length+' dia(s).':'Nenhum resumo encontrado. Importe e processe os arquivos no Controle de Ponto primeiro.';
  }catch{$('importStatus').textContent='Não foi possível acessar o resumo local. Permita o armazenamento do navegador e importe os arquivos novamente.';dataset=null}
  render();
@@ -117,7 +129,7 @@ function startPresence(){
  $('search').oninput=()=>{page=1;render()};$('refresh').onclick=()=>{loadRoster();loadImport();subscribeAbsenceSources();subscribeReviews()};
  $('decision').onchange=()=>{$('leaveNote').hidden=$('decision').value!=='leave'};$('close').onclick=()=>{if(!saving)$('modal').close()};$('modal').addEventListener('cancel',event=>{if(saving)event.preventDefault()});$('reviewForm').onsubmit=saveReview;
  $('export').onclick=()=>{const rows=[['Data','Turno','Matrícula','Funcionário','Sinal do ponto','Batidas','Informação no RH','Decisão','Observação'],...filtered.map(row=>[$('date').value,row.shift,row.id,row.name,row.signal,row.times.join(' / '),row.systemInfo.map(info=>info.label+' · '+info.source).join(' / '),PRESENCE_LABELS[row.decision],row.review?.note||''])];const csv='\ufeff'+rows.map(row=>row.map(value=>'"'+String(value??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"').join(';')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='conferencia-presenca-'+$('date').value+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
- window.addEventListener('storage',event=>{if(event.key==='csva_employees_v5'){loadRoster();render()}if(event.key==='csva_presence_import_revision')loadImport()});
+ window.addEventListener('storage',event=>{if(event.key==='csva_employees_v5'){loadRoster();render()}if(event.key==='csva_presence_import_revision')loadImport();if(event.key==='csva_presence_open_request'){loadRoster();applyPresenceOpenRequest();render()}});
  window.addEventListener('focus',()=>{loadRoster();loadImport()});
 }
 startPresence();
