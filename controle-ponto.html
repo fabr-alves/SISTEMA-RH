@@ -117,7 +117,7 @@
         <button class="btn primary" id="processFiles" type="submit">Processar arquivos</button>
         <p class="muted">Uma nova importação substitui esta consulta. Os dados não são enviados à nuvem e são descartados ao recarregar a página.</p>
       </form>
-      <p id="status" class="status" role="status" aria-live="polite">Selecione ao menos um arquivo AFD ou DATA.</p>
+      <p id="status" class="status" role="status" aria-live="polite">Selecione ao menos um arquivo AFD ou DATA.</p><p id="presenceSummaryStatus" class="status" role="status"></p>
       <details id="diagnostics" hidden><summary>Diagnóstico da importação</summary><p id="diagnosticSummary" class="muted"></p><pre id="diagnosticContent"></pre></details>
 
     </section>
@@ -147,7 +147,8 @@
       <p class="note">ⓘ O resumo mostra a primeira entrada e a primeira saída estimadas de cada funcionário no dia, como no arquivo de referência. Todas as outras batidas permanecem disponíveis nas demais visualizações. Confira os horários com o espelho oficial do ponto antes de qualquer decisão trabalhista.</p>
     </section>
   </main>
-  <script>
+  <script src="./presence-core.js"></script>
+<script>
     'use strict';
     const $ = id => document.getElementById(id);
     const numberFormat = new Intl.NumberFormat('pt-BR');
@@ -201,6 +202,17 @@
       return [...new Set(group.map(record=>record.rhShift || 'Não identificado no RH'))].sort().join(' / ');
     }
 
+    let presenceBuildVersion=0;
+    async function publishPresenceSummary(){
+      const version=++presenceBuildVersion;
+      const summary=await buildPresenceSummary(punches,currentFile);
+      if(version!==presenceBuildVersion)return;
+      try{
+        await presenceStore('readwrite',store=>store.put(summary,'latest'));
+        localStorage.setItem('csva_presence_import_revision',summary.revision);
+        $('presenceSummaryStatus').textContent='Resumo disponível na aba Conferência de Presença. As batidas completas continuam somente nesta consulta.';
+      }catch{$('presenceSummaryStatus').textContent='Não foi possível preparar a Conferência de Presença. Confira o armazenamento do navegador e processe novamente.'}
+    }
     function syncRhEmployees() {
       let employees=[], available=false;
       let saved=null;
@@ -223,6 +235,7 @@
         if (!matches.has(key)) matches.set(key,matchRhEmployee(record,index));
         const employee=matches.get(key);
         record.rhMatched=!!employee;
+        record.rhEmployeeId=employee&&employee.id!=null?String(employee.id):'';
         record.rhShift=employee ? String(employee.shift || 'Geral').trim() || 'Geral' : 'Não identificado no RH';
       }
       const select=$('shiftFilter'), previous=select.value;
@@ -244,6 +257,7 @@
         : 'Turnos do cadastro RH: '+employees.length+' funcionário(s) disponível(is).'+(punches.length
           ? ' '+identified+' CPF(s) identificado(s)'+(unidentified ? '; '+unidentified+' sem associação única no RH.':'.') : '');
       dataRevision++; viewCache=null;
+      if(punches.length)setTimeout(()=>publishPresenceSummary(),0);
       return true;
     }
 
@@ -491,6 +505,7 @@
         if (s.tipo3_sem_nome) message+=' · '+s.tipo3_sem_nome+' SEM NOME';
         if (!punches.length) message+=' · Nenhuma batida válida encontrada'+(data ? ' no DATA selecionado. O AFD foi usado somente para nomes.':'.');
         setStatus(message,punches.length ? 'success':'error');
+        if(!punches.length)publishPresenceSummary();
         lastDiagnostic=result;
         $('diagnostics').hidden=false;
         $('diagnosticContent').textContent='Abra o diagnóstico para consultar os detalhes.';
