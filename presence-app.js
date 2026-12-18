@@ -123,7 +123,40 @@ async function saveReview(event){
  }catch(error){$('formStatus').textContent=error.code?'Não foi possível salvar no Firebase. Sua anotação continua aberta; reconecte e tente novamente.':error.message}
  finally{saving=false;$('save').disabled=false;$('close').disabled=false}
 }
+function presencePrintSelection(employees,dataset,date,reviews,justifications,shift,search){
+ const query=normalize(search||'');
+ return presenceRows(employees,dataset,date,reviews,justifications).filter(row=>row.pending&&!row.justified&&row.decision==='pending'&&(!shift||row.shift===shift)&&(!query||normalize(row.name+' '+row.id).includes(query)));
+}
+function presencePrintHtml(rows,date,importedAt,search){
+ const groups=new Map();for(const row of rows){if(!groups.has(row.shift))groups.set(row.shift,[]);groups.get(row.shift).push(row)}
+ return [...groups].map(([shift,people])=>`<section class="presence-print-turn"><h1>Conferência de Presença — Pendências</h1><h2>Turno ${esc(shift)} · ${dateBr(date)}</h2><p>${people.length} funcionário(s) para verificar${search?' · Busca aplicada: '+esc(search):''}.<br>Importação de ponto: ${esc(new Date(importedAt).toLocaleString('pt-BR'))}.</p><p class="presence-print-alert">Sem batida ou registro incompleto não confirma falta. Encarregado: informe o motivo de cada pendência e devolva ao RH para conferência. Trocas por folga seguem a aprovação do Controle de Escala.</p><table><colgroup><col style="width:33%"><col style="width:25%"><col style="width:42%"></colgroup><thead><tr><th>Funcionário</th><th>Registros no ponto</th><th>Motivo informado pelo encarregado</th></tr></thead><tbody>${people.map(row=>`<tr><td><strong>${esc(row.name)}</strong><br>Matrícula ${esc(row.id)}</td><td>${esc(row.signal)}<br>${row.count} batida(s)${row.times.length?'<br>'+esc(row.times.join(' · ')):''}</td><td><div class="presence-print-response"></div></td></tr>`).join('')}</tbody></table><div class="presence-print-signature"><p>Encarregado responsável: __________________________________________________</p><p>Data do retorno: ____/____/________ &nbsp; Assinatura: ______________________________</p></div></section>`).join('');
+}
+let presencePrintTitle=null,presencePrintPrepared=false;
+function preparePresencePrint(){
+ const date=$('date').value;
+ if(!user||!reviewReady||!systemSourcesReady())return {error:'Aguarde a confirmação dos dados no Firebase antes de imprimir as pendências.'};
+ if(!dataset?.dates?.includes(date))return {error:'Selecione um dia com arquivos de ponto importados.'};
+ if(!$('complete').checked)return {error:'Confirme que os arquivos do dia e dos turnos selecionados foram importados por completo.'};
+ const rows=presencePrintSelection(employees,dataset,date,reviews,systemJustifications(),$('shift').value,$('search').value);
+ if(!rows.length)return {error:'Não há pendências sem justificativa para o dia, turno e busca selecionados.'};
+ return {html:presencePrintHtml(rows,date,dataset.importedAt,$('search').value.trim()),date};
+}
+function printPresencePending(){
+ const report=preparePresencePrint();if(report.error){alert(report.error);return}
+ $('presencePrint').innerHTML=report.html;presencePrintPrepared=true;presencePrintTitle=document.title;document.title='Pendencias-presenca-'+report.date+($('shift').value?'-'+$('shift').value:'-por-turno');
+ try{window.print()}catch{presencePrintPrepared=false;document.title=presencePrintTitle;presencePrintTitle=null;alert('Não foi possível abrir a impressão. Use a opção Imprimir do navegador.')}
+}
+function setupPresencePrint(){
+ $('printPending').onclick=printPresencePending;
+ window.addEventListener('beforeprint',()=>{
+  if(presencePrintPrepared)return;
+  const report=preparePresencePrint();$('presencePrint').innerHTML=report.error?'<h1>Conferência de Presença</h1><p>'+esc(report.error)+'</p>':report.html;
+ });
+ window.addEventListener('afterprint',()=>{if(presencePrintTitle!==null)document.title=presencePrintTitle;presencePrintTitle=null;presencePrintPrepared=false;$('presencePrint').replaceChildren()});
+}
+
 function startPresence(){
+ setupPresencePrint();
  loadRoster();loadImport();
  try{if(!firebase.apps.length)firebase.initializeApp(PRESENCE_FIREBASE_CONFIG);firestore=firebase.firestore();firebase.auth().onAuthStateChanged(value=>{user=value;subscribeAbsenceSources();subscribeReviews()})}catch{$('cloudStatus').textContent='O Firebase não carregou. Verifique sua conexão.'}
  $('date').onchange=()=>{if(saving)return;page=1;$('complete').checked=false;subscribeReviews()};
