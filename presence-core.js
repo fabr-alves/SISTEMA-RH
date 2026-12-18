@@ -1,4 +1,4 @@
-const PRESENCE_LABELS={pending:'Aguardando conferência',absence:'Falta confirmada',medical:'Atestado',leave:'Troca por folga',clock:'Esquecimento de ponto',other:'Outro motivo'};
+const PRESENCE_LABELS={system:'Conferido pelo RH',pending:'Aguardando conferência',absence:'Falta confirmada',medical:'Atestado',leave:'Troca por folga',clock:'Esquecimento de ponto',other:'Outro motivo'};
 function presenceRows(employees,dataset,date,reviews,justifications=new Map()){
  const imported=!!dataset?.dates?.includes(date),counts=dataset?.days?.[date]?.employees||{};
  const result=[];const ids=new Set();
@@ -7,7 +7,10 @@ function presenceRows(employees,dataset,date,reviews,justifications=new Map()){
   const id=String(employee.id);if(ids.has(id))continue;ids.add(id);
   if(employee.admissionDate&&/^\d{4}-\d{2}-\d{2}$/.test(employee.admissionDate)&&employee.admissionDate>date)continue;
   const evidence=counts[id],review=reviews.get(id),count=evidence?.count||0,systemInfo=justifications.get(id)||[];
-  result.push({systemInfo,justified:systemInfo.some(info=>info.coversDay!==false),id,name:String(employee.name||id),shift:String(employee.shift||'Geral'),count,times:evidence?.times||[],imported,signal:!imported?'Sem arquivo para esta data':!count?'Sem batidas':count===1?'Uma batida — conferir':count%2?'Batidas ímpares — conferir':'Batidas encontradas',pending:imported&&(!count||count%2===1),decision:review?.decision||'pending',review});
+  const justified=systemInfo.some(info=>info.coversDay!==false);
+  const decision=review?.decision==='system'&&!justified?'pending':review?.decision||'pending';
+  const autoChecked=justified&&(!review||review.decision==='pending'||review.decision==='system');
+  result.push({systemInfo,justified,autoChecked,id,name:String(employee.name||id),shift:String(employee.shift||'Geral'),count,times:evidence?.times||[],imported,signal:!imported?'Sem arquivo para esta data':!count?'Sem batidas':count===1?'Uma batida — conferir':count%2?'Batidas ímpares — conferir':'Batidas encontradas',pending:imported&&(!count||count%2===1),decision,review});
  }
  return result.sort((a,b)=>a.shift.localeCompare(b.shift,'pt-BR')||a.name.localeCompare(b.name,'pt-BR'));
 }
@@ -71,3 +74,5 @@ function presencePendingSummary(employees,dataset,date,reviews,rh,scale,requests
  const byShift=[...counts].map(([shift,count])=>({shift,count})).sort((a,b)=>a.shift.localeCompare(b.shift,'pt-BR'));
  return {total:byShift.reduce((sum,item)=>sum+item.count,0),byShift};
 }
+
+function presenceReviewLabel(row){return row.autoChecked?PRESENCE_LABELS.system:PRESENCE_LABELS[row.decision]||PRESENCE_LABELS.pending}
