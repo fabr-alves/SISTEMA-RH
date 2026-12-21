@@ -213,6 +213,9 @@ function commitImport(){if(importBusy)return alert('Aguarde o fim da leitura.');
 
 const SCALE_FIELDS=['employees','records','audit'];
 function scheduleData(value){const result={};for(const field of SCALE_FIELDS)result[field]=Array.isArray(value?.[field])?value[field]:[];return JSON.parse(JSON.stringify(result))}
+// Mapas do Firestore podem chegar com as mesmas chaves em outra ordem.
+// A ordem das listas continua significativa para detectar mudanças reais.
+function scheduleComparable(value){return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.keys(item).sort().reduce((sorted,key)=>(sorted[key]=item[key],sorted),{}):item)}
 function scheduleKey(field,item){return field==='audit'?String(item.id||item.at+'|'+item.text):String(item.id)}
 function reconcileScheduleEmployees(data){
  const byRh=new Map(),aliases=new Map(),employees=[];
@@ -229,7 +232,7 @@ function schedulePatch(before,after){
  const patch={};
  for(const field of SCALE_FIELDS){
   const old=new Map(before[field].map(item=>[scheduleKey(field,item),item])),next=new Map(after[field].map(item=>[scheduleKey(field,item),item]));
-  patch[field]={upsert:[...next].filter(([key,item])=>!old.has(key)||JSON.stringify(old.get(key))!==JSON.stringify(item)).map(([,item])=>item),remove:[...old.keys()].filter(key=>!next.has(key))};
+  patch[field]={upsert:[...next].filter(([key,item])=>!old.has(key)||scheduleComparable(old.get(key))!==scheduleComparable(item)).map(([,item])=>item),remove:[...old.keys()].filter(key=>!next.has(key))};
  }
  return patch;
 }
