@@ -132,6 +132,7 @@
     <section class="panel results-panel" aria-labelledby="results-heading">
       <div class="section-heading"><div><h2 id="results-heading">Registros de ponto</h2><p class="muted">Busque por nome ou CPF e filtre o intervalo de datas.</p></div><div class="report-actions"><button class="btn excel" id="excelButton" type="button" disabled>Exportar Excel (.CSV)</button><button class="btn secondary" id="printButton" type="button" disabled>Imprimir / PDF</button></div></div>
       <p id="rhSyncStatus" class="muted" role="status" aria-live="polite"></p>
+      <details id="manualMatch"><summary>Associar ponto ao cadastro do RH</summary><p class="muted">Use quando o nome do arquivo estiver diferente do RH. Confira o CPF e a matrícula antes de associar. A associação fica apenas neste navegador e pode ser removida.</p><div class="filters"><div class="field"><label for="unmatchedPerson">Pessoa no arquivo de ponto</label><select id="unmatchedPerson"></select></div><div class="field"><label for="rhPerson">Funcionário no RH</label><select id="rhPerson"></select></div><div class="filter-actions"><button class="btn secondary" id="linkPerson" type="button">Associar funcionário</button></div></div><div id="manualLinks"></div></details>
       <div class="filters">
         <div class="field"><label for="search">Funcionário ou CPF</label><input id="search" type="search" placeholder="Digite nome ou CPF..." disabled></div>
         <div class="field"><label for="startDate">Data inicial</label><input id="startDate" type="date" disabled></div>
@@ -197,6 +198,47 @@
       return candidateCpf && cpf && candidateCpf!==cpf ? null : candidate;
     }
 
+    const MANUAL_MATCH_KEY='csva_ponto_associacoes_v1';
+    function manualKey(record){const cpf=rhCpfKey(record.cpfRaw||record.cpf),name=record.hasName?rhNameKey(record.name):'';return cpf&&name?cpf+'|'+name:''}
+    function readManualMatches(){try{const v=JSON.parse(localStorage.getItem(MANUAL_MATCH_KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch{return {}}}
+    function resolveManual(record,index,employees,links){
+      const key=manualKey(record),entry=key&&links[key],cpf=rhCpfKey(record.cpfRaw||record.cpf);
+      if(!entry||!cpf||index.byCpf.has(cpf))return null;
+      const candidates=employees.filter(e=>String(e.id)===String(entry.id));
+      if(candidates.length!==1||rhNameKey(candidates[0].name)!==entry.rhName)return null;
+      const employee=candidates[0],known=rhCpfKey(employee.cpf);
+      return known&&known!==cpf?null:employee;
+    }
+    function renderManualMatches(employees,links){
+      const unmatched=$('unmatchedPerson'),target=$('rhPerson'),previous=unmatched.value,selected=target.value;
+      unmatched.replaceChildren();target.replaceChildren();
+      function add(select,value,label){const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option)}
+      add(unmatched,'','Selecione uma pessoa');add(target,'','Selecione um funcionário');
+      const unique=new Map();for(const record of punches){const key=manualKey(record);if(key&&!record.rhMatched&&!unique.has(key))unique.set(key,record)}
+      for(const [key,record] of unique)add(unmatched,key,record.name+' · CPF '+record.cpf);
+      for(const e of [...employees].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR')))if(e.id!=null&&e.name)add(target,String(e.id),e.name+' · Matrícula '+e.id+(e.status?' · '+e.status:''));
+      if([...unmatched.options].some(o=>o.value===previous))unmatched.value=previous;
+      if([...target.options].some(o=>o.value===selected))target.value=selected;
+      const list=$('manualLinks');list.replaceChildren();
+      for(const [key,entry] of Object.entries(links)){
+        const row=document.createElement('p'),button=document.createElement('button');
+        row.textContent=(key.split('|').slice(1).join('|')||'Ponto')+' · CPF '+key.split('|')[0]+' → '+(entry.rhName||'RH')+' · Matrícula '+String(entry.id||'')+' ';
+        button.type='button';button.className='btn secondary';button.textContent='Remover associação';
+        button.onclick=()=>{const next=readManualMatches();delete next[key];try{localStorage.setItem(MANUAL_MATCH_KEY,JSON.stringify(next))}catch{return alert('Não foi possível salvar a alteração neste navegador.')}rhSavedValue=undefined;syncRhEmployees();render()};
+        row.appendChild(button);list.appendChild(row);
+      }
+      $('linkPerson').onclick=()=>{
+        const key=unmatched.value,id=target.value,record=unique.get(key),candidates=employees.filter(e=>String(e.id)===id);
+        if(!record||!id||candidates.length!==1)return alert('Selecione a pessoa do ponto e um funcionário único do RH.');
+        const e=candidates[0],cpf=rhCpfKey(record.cpfRaw||record.cpf),index=buildRhIndex(employees),known=rhCpfKey(e.cpf);
+        if(index.byCpf.has(cpf)||(known&&known!==cpf))return alert('Existe divergência ou duplicidade de CPF no RH. Corrija o cadastro antes de associar.');
+        if(!confirm('Confirmar que '+record.name+' (ponto) é '+e.name+' (matrícula '+e.id+')? Confira o CPF antes de confirmar.'))return;
+        const next=readManualMatches();next[key]={id:String(e.id),rhName:rhNameKey(e.name)};
+        try{localStorage.setItem(MANUAL_MATCH_KEY,JSON.stringify(next))}catch{return alert('Não foi possível salvar a associação neste navegador.')}
+        rhSavedValue=undefined;syncRhEmployees();render();
+      };
+    }
+
 
     function groupShift(group) {
       return [...new Set(group.map(record=>record.rhShift || 'Não identificado no RH'))].sort().join(' / ');
@@ -229,10 +271,10 @@
           }
         }
       } catch { /* Mantém os registros de ponto mesmo sem acesso ao cadastro local. */ }
-      const index=buildRhIndex(employees), matches=new Map();
+      const index=buildRhIndex(employees), matches=new Map(),links=readManualMatches();
       for (const record of punches) {
         const key=(record.cpfRaw || record.cpf)+'|'+(record.hasName ? record.name : '');
-        if (!matches.has(key)) matches.set(key,matchRhEmployee(record,index));
+        if (!matches.has(key)) matches.set(key,matchRhEmployee(record,index)||resolveManual(record,index,employees,links));
         const employee=matches.get(key);
         record.rhMatched=!!employee;
         record.rhEmployeeId=employee&&employee.id!=null?String(employee.id):'';
@@ -250,6 +292,7 @@
       if (punches.some(record=>!record.rhMatched)) option('__RH_UNMATCHED__','Não identificado no RH');
       select.value=[...select.options].some(item=>item.value===previous) ? previous : '';
       select.disabled=!punches.length;
+      renderManualMatches(employees,links);
       const identified=new Set(punches.filter(record=>record.rhMatched).map(record=>record.cpf)).size;
       const unidentified=new Set(punches.filter(record=>!record.rhMatched).map(record=>record.cpf)).size;
       $('rhSyncStatus').textContent=!available || !employees.length
