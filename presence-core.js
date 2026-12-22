@@ -1,16 +1,28 @@
 const PRESENCE_LABELS={system:'Conferido pelo RH',pending:'Aguardando conferência',absence:'Falta confirmada',medical:'Atestado',leave:'Troca por folga',clock:'Esquecimento de ponto',other:'Outro motivo'};
+// A janela começa entre o fim da jornada anterior e o início da próxima.
+// B: 15:00–00:27 (limite 08:00); C: 23:30–08:12 (limite 16:00).
+const PRESENCE_OVERNIGHT_CUTOFF={B:'08:00',C:'16:00'};
+function presenceNextDate(date){const d=new Date(date+'T00:00:00Z');if(Number.isNaN(d.getTime()))return '';d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)}
+function presenceEvidence(dataset,date,id,shift){
+ const current=dataset?.days?.[date]?.employees?.[id],cutoff=PRESENCE_OVERNIGHT_CUTOFF[String(shift||'').trim().toUpperCase()];
+ if(!cutoff)return {count:current?.count||0,times:current?.times||[],overnight:false,nextDayAvailable:true};
+ const nextDate=presenceNextDate(date),next=dataset?.days?.[nextDate]?.employees?.[id];
+ const same=(current?.times||[]).filter(time=>/^\d{2}:\d{2}/.test(time)&&time.slice(0,5)>=cutoff);
+ const following=(next?.times||[]).filter(time=>/^\d{2}:\d{2}/.test(time)&&time.slice(0,5)<cutoff);
+ return {count:same.length+following.length,times:[...same,...following.map(time=>time+' (dia seguinte)')],overnight:true,nextDayAvailable:!!dataset?.dates?.includes(nextDate)};
+}
 function presenceRows(employees,dataset,date,reviews,justifications=new Map()){
- const imported=!!dataset?.dates?.includes(date),counts=dataset?.days?.[date]?.employees||{};
+ const imported=!!dataset?.dates?.includes(date);
  const result=[];const ids=new Set();
  for(const employee of employees){
   if(!employee||employee.id==null||String(employee.status||'').trim().toLowerCase()==='inativo')continue;
   const id=String(employee.id);if(ids.has(id))continue;ids.add(id);
   if(employee.admissionDate&&/^\d{4}-\d{2}-\d{2}$/.test(employee.admissionDate)&&employee.admissionDate>date)continue;
-  const evidence=counts[id],review=reviews.get(id),count=evidence?.count||0,systemInfo=justifications.get(id)||[];
+  const evidence=presenceEvidence(dataset,date,id,employee.shift),review=reviews.get(id),count=evidence.count,systemInfo=justifications.get(id)||[];
   const justified=systemInfo.some(info=>info.coversDay!==false);
   const decision=review?.decision==='system'&&!justified?'pending':review?.decision||'pending';
   const autoChecked=justified&&(!review||review.decision==='pending'||review.decision==='system');
-  result.push({systemInfo,justified,autoChecked,id,name:String(employee.name||id),shift:String(employee.shift||'Geral'),count,times:evidence?.times||[],imported,signal:!imported?'Sem arquivo para esta data':!count?'Sem batidas':count===1?'Uma batida — conferir':count%2?'Batidas ímpares — conferir':'Batidas encontradas',pending:imported&&(!count||count%2===1),decision,review});
+  result.push({systemInfo,justified,autoChecked,id,name:String(employee.name||id),shift:String(employee.shift||'Geral'),count,times:evidence.times,overnight:evidence.overnight,nextDayAvailable:evidence.nextDayAvailable,imported,signal:!imported?'Sem arquivo para esta data':!count?'Sem batidas':count===1?'Uma batida — conferir':count%2?'Batidas ímpares — conferir':'Batidas encontradas',pending:imported&&(!count||count%2===1),decision,review});
  }
  return result.sort((a,b)=>a.shift.localeCompare(b.shift,'pt-BR')||a.name.localeCompare(b.name,'pt-BR'));
 }
