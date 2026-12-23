@@ -2002,6 +2002,30 @@ function createVacationPersistence(initial, onStatus) {
           );
         }
 
+        function weeklyRestPreview(text, roster, from) {
+          const validDate = /^\d{4}-\d{2}-\d{2}$/.test(from || '') && !Number.isNaN(Date.parse(from+'T00:00:00Z')) && new Date(from+'T00:00:00Z').toISOString().slice(0,10)===from;
+          const byId = new Map();for (const employee of roster) {const id=String(employee.id ?? '');if(!id)continue;byId.set(id,byId.has(id)?null:employee)}
+          const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+          const rows=[], seen=new Set(), weekday=[1,2,3,4,5,6,0];
+          for (const line of String(text||'').split(/\r?\n/)) {
+            const fields=line.split('\t').map(x=>x.trim()).filter(Boolean);if(fields.length<8)continue;
+            if(fields.length!==14){rows.push({label:'Linha em formato inesperado',reason:'Não foi possível identificar todas as colunas.'});continue}
+            const [sector,name,,offDay,,...rest]=fields,id=rest[8],employee=byId.get(id),cells=rest.slice(0,7).map(norm),days=cells.map((x,i)=>x==='FOLGA'?weekday[i]:null).filter(x=>x!==null);
+            let reason='';
+            if(seen.has(id))reason='Matrícula repetida na lista.';else if(!byId.has(id))reason='Matrícula não encontrada no RH.';else if(!employee)reason='Matrícula duplicada no RH.';
+            else if(norm(name)!==norm(employee.name))reason='Nome diferente do cadastro; confira antes de importar.';
+            else if(String(employee.status||'').trim().toLowerCase()==='inativo')reason='Funcionário inativo.';
+            else if(employee.presenceExempt===true)reason='Dispensado de registrar ponto.';
+            else if(/\b12\s*[x/]\s*36\b/i.test(String(employee.schedule||''))||/\b12\s*[x/]\s*36\b/i.test(fields[4])||/^EQ\./i.test(offDay))reason='Escala 12/36 preservada; precisa de referência própria.';
+            else if(/^[ABC]$/i.test(sector)&&norm(employee.shift)!==norm(sector))reason='Turno diferente do cadastro; confira antes de importar.';
+            else if(cells.some(x=>x!=='T'&&x!=='FOLGA')||days.length!==2)reason='A semana não tem exatamente duas folgas identificáveis.';
+            else if(!validDate)reason='Informe a data de início da regra.';
+            seen.add(id);rows.push({id,name,label:name+' · Matrícula '+id,days,reason});
+          }
+          const repeated=new Set();const counts=new Map();for(const row of rows)if(row.id)counts.set(row.id,(counts.get(row.id)||0)+1);for(const [id,count]of counts)if(count>1)repeated.add(id);for(const row of rows)if(repeated.has(row.id))row.reason='Matrícula repetida na lista.';
+          return rows;
+        }
+
         function EmployeesView({ employees, setEmployees, records, logAction }) {
           const [newMatricula, setNewMatricula] = useState('');
           const [newName, setNewName] = useState('');
@@ -2022,6 +2046,18 @@ function createVacationPersistence(initial, onStatus) {
           const [editingEmp, setEditingEmp] = useState(null);
           const [historyEmp, setHistoryEmp] = useState(null);
           const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+          const [weeklyText,setWeeklyText] = useState('');
+          const [weeklyFrom,setWeeklyFrom] = useState('');
+          const [weeklyFile,setWeeklyFile] = useState('');
+          const weeklyRows = useMemo(() => weeklyRestPreview(weeklyText,employees,weeklyFrom), [weeklyText,employees,weeklyFrom]);
+          const applyWeeklyRest = () => {
+            const accepted=weeklyRestPreview(weeklyText,employees,weeklyFrom).filter(row=>!row.reason);
+            if(!accepted.length)return alert('Não há folgas válidas para aplicar. Confira a data e a prévia.');
+            const updates=new Map(accepted.map(row=>[row.id,{days:row.days,from:weeklyFrom}]));
+            setEmployees(previous=>previous.map(employee=>updates.has(String(employee.id))?{...employee,weeklyRest:updates.get(String(employee.id))}:employee));
+            logAction('IMPORTAR_FOLGAS_SEMANAIS',`Registrou folgas semanais para ${accepted.length} funcionário(s), a partir de ${weeklyFrom}.`);
+            setWeeklyText('');setWeeklyFile('');alert(`${accepted.length} folga(s) semanal(is) registradas. Confira se o sistema indica Salvo na Nuvem.`);
+          };
 
           const availableShifts = useMemo(() => {
             const shifts = new Set(employees.map(e => e.shift || 'Geral'));
@@ -2270,6 +2306,17 @@ function createVacationPersistence(initial, onStatus) {
                 </div>
               </div>
 
+              <details className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+                <summary className="font-bold text-gray-800 cursor-pointer">Importar folgas semanais para a Conferência de Presença</summary>
+                <p className="text-sm text-gray-600 mt-3">Confira a prévia antes de aplicar. A importação associa por matrícula e nome, preserva escalas 12/36 e não altera horários ou decisões já registradas.</p>
+                <div className="flex flex-wrap gap-4 mt-3 items-end">
+                  <label className="text-sm font-semibold">Folgas válidas a partir de <input type="date" aria-label="Folgas válidas a partir de" value={weeklyFrom} onChange={e=>setWeeklyFrom(e.target.value)} className="block border rounded p-2 mt-1" /></label>
+                  <label className="text-sm font-semibold">Arquivo de folgas (.txt) <input type="file" accept=".txt,text/plain" aria-label="Arquivo de folgas" className="block mt-1" onChange={async e=>{const input=e.target,file=input.files?.[0];if(!file)return;try{setWeeklyText(await file.text());setWeeklyFile(file.name)}catch{alert('Não foi possível ler o arquivo.')}finally{input.value=''}}} /></label>
+                </div>
+                {weeklyFile&&<p className="text-xs text-gray-500 mt-2">Arquivo: {weeklyFile}</p>}
+                <label className="block text-sm font-semibold mt-3">Ou cole a lista de folgas<textarea aria-label="Lista de folgas semanais" value={weeklyText} onChange={e=>{setWeeklyText(e.target.value);setWeeklyFile('')}} rows="4" className="block w-full border rounded p-2 mt-1" /></label>
+                {!!weeklyText&&<div className="mt-3"><p className="font-semibold">Prévia: {weeklyRows.filter(row=>!row.reason).length} para aplicar · {weeklyRows.filter(row=>row.reason).length} para conferir</p><div className="max-h-60 overflow-auto text-sm border rounded mt-2 p-2">{weeklyRows.map((row,i)=><p key={i} className="py-1 border-b">{row.label}: {row.reason||row.days.map(day=>['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][day]).join(' e ')}</p>)}</div><button type="button" onClick={applyWeeklyRest} disabled={!weeklyRows.some(row=>!row.reason)} className="mt-3 px-4 py-2 bg-blue-600 text-white rounded font-bold disabled:opacity-50">Aplicar folgas da prévia</button></div>}
+              </details>
               <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
                 <div className="flex flex-wrap border-b border-gray-100 bg-slate-50 gap-2 p-2">
                   <button className={`px-6 py-2.5 text-sm font-bold rounded-lg transition ${!isBulkImport ? 'bg-blue-600 text-white shadow-sm' : 'bg-transparent text-gray-600 hover:bg-gray-200'}`} onClick={() => setIsBulkImport(false)}>Cadastro Individual</button>
@@ -2494,6 +2541,7 @@ function createVacationPersistence(initial, onStatus) {
                         <div><label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Horário</label><input type="text" className="w-full border border-gray-300 rounded-lg px-4 py-2 outline-none focus:ring-2 focus:ring-blue-500" value={editingEmp.schedule} onChange={(e) => setEditingEmp({...editingEmp, schedule: e.target.value})} /></div>
                       </div>
                       <label className="flex items-start gap-3 text-sm text-gray-700"><input type="checkbox" checked={editingEmp.presenceExempt === true} onChange={(e) => setEditingEmp({...editingEmp, presenceExempt: e.target.checked})} className="mt-1" /><span><strong>Não exigir registro de ponto</strong><br /><span className="text-xs text-gray-500">Não exibir este funcionário na Conferência de Presença nem nas pendências do painel.</span></span></label>
+                      {editingEmp.weeklyRest && <div className="text-sm bg-slate-50 border rounded p-3"><strong>Folgas semanais:</strong> {(editingEmp.weeklyRest.days||[]).map(day=>['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][day]||'?').join(' e ')} <span className="text-xs text-gray-600">· desde {editingEmp.weeklyRest.from}</span><button type="button" className="block text-blue-700 underline mt-1" onClick={()=>{const next={...editingEmp};delete next.weeklyRest;setEditingEmp(next)}}>Remover regra de folgas</button></div>}
                       <div className="grid grid-cols-2 gap-4">
                         <div><label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Data de Admissão</label><input type="date" className="w-full border border-gray-300 rounded-lg px-4 py-2 outline-none focus:ring-2 focus:ring-blue-500 text-gray-600" value={editingEmp.admissionDate} onChange={(e) => setEditingEmp({...editingEmp, admissionDate: e.target.value})} /></div>
                         <div>

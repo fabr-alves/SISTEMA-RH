@@ -89,6 +89,10 @@ function presenceJustifications(rh,date,scale,requests,roster=[],dataset=null){
  for(const employee of roster){
   if(!employee||employee.id==null)continue;
   const id=String(employee.id),schedule=presenceTwelveHourSchedule(employee),anchor=schedule?.reference;
+  const weekly=employee.weeklyRest;
+  if(!/\b12\s*[x/]\s*36\b/i.test(String(employee.schedule||''))&&weekly&&/^\d{4}-\d{2}-\d{2}$/.test(weekly.from||'')&&date>=weekly.from&&Array.isArray(weekly.days)&&weekly.days.includes(new Date(date+'T00:00:00Z').getUTCDay())&&!calls.has(id)&&!presenceEvidence(dataset,date,id,employee.shift,employee.schedule).count){
+   add(id,'Folga semanal prevista','Folgas semanais registradas no cadastro');
+  }
   if(!anchor||calls.has(id))continue;
   const elapsed=(Date.parse(date+'T00:00:00Z')-Date.parse(anchor+'T00:00:00Z'))/86400000;
   if(Number.isInteger(elapsed)&&elapsed>=-1&&Math.abs(elapsed)%2===1&&!presenceEvidence(dataset,date,id,employee.shift,employee.schedule).count)add(id,'Descanso previsto (12/36)','Escala alternada informada no cadastro');
@@ -105,4 +109,4 @@ function presencePendingSummary(employees,dataset,date,reviews,rh,scale,requests
  return {total:byShift.reduce((sum,item)=>sum+item.count,0),byShift};
 }
 
-function presenceReviewLabel(row){return row.autoChecked?(row.systemInfo.every(info=>info.label==='Descanso previsto (12/36)')?'Descanso previsto':PRESENCE_LABELS.system):PRESENCE_LABELS[row.decision]||PRESENCE_LABELS.pending}
+function presenceReviewLabel(row){return row.autoChecked?(row.systemInfo.every(info=>info.label==='Descanso previsto (12/36)')?'Descanso previsto':row.systemInfo.every(info=>info.label==='Folga semanal prevista')?'Folga semanal prevista':PRESENCE_LABELS.system):PRESENCE_LABELS[row.decision]||PRESENCE_LABELS.pending}
