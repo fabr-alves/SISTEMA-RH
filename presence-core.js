@@ -24,7 +24,7 @@ function presenceRows(employees,dataset,date,reviews,justifications=new Map()){
  const imported=!!dataset?.dates?.includes(date);
  const result=[];const ids=new Set();
  for(const employee of employees){
-  if(!employee||employee.id==null||String(employee.status||'').trim().toLowerCase()==='inativo')continue;
+  if(!employee||employee.id==null||employee.presenceExempt===true||String(employee.status||'').trim().toLowerCase()==='inativo')continue;
   const id=String(employee.id);if(ids.has(id))continue;ids.add(id);
   if(employee.admissionDate&&/^\d{4}-\d{2}-\d{2}$/.test(employee.admissionDate)&&employee.admissionDate>date)continue;
   const evidence=presenceEvidence(dataset,date,id,employee.shift,employee.schedule),review=reviews.get(id),count=evidence.count,systemInfo=justifications.get(id)||[];
