@@ -5,13 +5,15 @@ const PRESENCE_OVERNIGHT_CUTOFF={B:'08:00',C:'16:00'};
 function presenceNextDate(date){const d=new Date(date+'T00:00:00Z');if(Number.isNaN(d.getTime()))return '';d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)}
 function presenceTwelveHourSchedule(employee){
  const schedule=String(employee?.schedule||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- if(!/\b19:00\s*(?:as|a|-)\s*0?7:00\b/.test(schedule)||!/\b12\s*[x/]\s*36\b/.test(schedule))return null;
+ const night=/\b19:00\s*(?:as|a|-)\s*0?7:00\b/.test(schedule),day=/\b0?7:00\s*(?:as|a|-)\s*19:00\b/.test(schedule);
+ if((!night&&!day)||!/\b12\s*[x/]\s*36\b/.test(schedule))return null;
  const reference=schedule.match(/\bref\s+(\d{4}-\d{2}-\d{2})\b/)?.[1]||'';
  const parsed=reference?new Date(reference+'T00:00:00Z'):null;
- return {cutoff:'13:00',reference:parsed&&!Number.isNaN(parsed.getTime())&&parsed.toISOString().slice(0,10)===reference?reference:''};
+ return {cutoff:night?'13:00':null,reference:parsed&&!Number.isNaN(parsed.getTime())&&parsed.toISOString().slice(0,10)===reference?reference:''};
 }
 function presenceEvidence(dataset,date,id,shift,schedule=''){
- const current=dataset?.days?.[date]?.employees?.[id],cutoff=presenceTwelveHourSchedule({schedule})?.cutoff||PRESENCE_OVERNIGHT_CUTOFF[String(shift||'').trim().toUpperCase()];
+ const twelve=presenceTwelveHourSchedule({schedule});
+ const current=dataset?.days?.[date]?.employees?.[id],cutoff=twelve?twelve.cutoff:PRESENCE_OVERNIGHT_CUTOFF[String(shift||'').trim().toUpperCase()];
  if(!cutoff)return {count:current?.count||0,times:current?.times||[],overnight:false,nextDayAvailable:true};
  const nextDate=presenceNextDate(date),next=dataset?.days?.[nextDate]?.employees?.[id];
  const same=(current?.times||[]).filter(time=>/^\d{2}:\d{2}/.test(time)&&time.slice(0,5)>=cutoff);
