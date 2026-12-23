@@ -3,8 +3,15 @@ const PRESENCE_LABELS={system:'Conferido pelo RH',pending:'Aguardando conferênc
 // B: 15:00–00:27 (limite 08:00); C: 23:30–08:12 (limite 16:00).
 const PRESENCE_OVERNIGHT_CUTOFF={B:'08:00',C:'16:00'};
 function presenceNextDate(date){const d=new Date(date+'T00:00:00Z');if(Number.isNaN(d.getTime()))return '';d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)}
-function presenceEvidence(dataset,date,id,shift){
- const current=dataset?.days?.[date]?.employees?.[id],cutoff=PRESENCE_OVERNIGHT_CUTOFF[String(shift||'').trim().toUpperCase()];
+function presenceTwelveHourSchedule(employee){
+ const schedule=String(employee?.schedule||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ if(!/\b19:00\s*(?:as|a|-)\s*0?7:00\b/.test(schedule)||!/\b12\s*[x/]\s*36\b/.test(schedule))return null;
+ const reference=schedule.match(/\bref\s+(\d{4}-\d{2}-\d{2})\b/)?.[1]||'';
+ const parsed=reference?new Date(reference+'T00:00:00Z'):null;
+ return {cutoff:'13:00',reference:parsed&&!Number.isNaN(parsed.getTime())&&parsed.toISOString().slice(0,10)===reference?reference:''};
+}
+function presenceEvidence(dataset,date,id,shift,schedule=''){
+ const current=dataset?.days?.[date]?.employees?.[id],cutoff=presenceTwelveHourSchedule({schedule})?.cutoff||PRESENCE_OVERNIGHT_CUTOFF[String(shift||'').trim().toUpperCase()];
  if(!cutoff)return {count:current?.count||0,times:current?.times||[],overnight:false,nextDayAvailable:true};
  const nextDate=presenceNextDate(date),next=dataset?.days?.[nextDate]?.employees?.[id];
  const same=(current?.times||[]).filter(time=>/^\d{2}:\d{2}/.test(time)&&time.slice(0,5)>=cutoff);
@@ -18,7 +25,7 @@ function presenceRows(employees,dataset,date,reviews,justifications=new Map()){
   if(!employee||employee.id==null||String(employee.status||'').trim().toLowerCase()==='inativo')continue;
   const id=String(employee.id);if(ids.has(id))continue;ids.add(id);
   if(employee.admissionDate&&/^\d{4}-\d{2}-\d{2}$/.test(employee.admissionDate)&&employee.admissionDate>date)continue;
-  const evidence=presenceEvidence(dataset,date,id,employee.shift),review=reviews.get(id),count=evidence.count,systemInfo=justifications.get(id)||[];
+  const evidence=presenceEvidence(dataset,date,id,employee.shift,employee.schedule),review=reviews.get(id),count=evidence.count,systemInfo=justifications.get(id)||[];
   const justified=systemInfo.some(info=>info.coversDay!==false);
   const decision=review?.decision==='system'&&!justified?'pending':review?.decision||'pending';
   const autoChecked=justified&&(!review||review.decision==='pending'||review.decision==='system');
@@ -49,7 +56,7 @@ function presenceStore(mode,action){return new Promise((resolve,reject)=>{
  };
 })}
 
-function presenceJustifications(rh,date,scale,requests){
+function presenceJustifications(rh,date,scale,requests,roster=[],dataset=null){
  const result=new Map();
  const add=(id,label,source,coversDay=true)=>{if(id==null)return;const key=String(id),list=result.get(key)||[];if(!list.some(item=>item.label===label&&item.source===source))list.push({label,source,coversDay});result.set(key,list)};
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return result;
@@ -75,11 +82,20 @@ function presenceJustifications(rh,date,scale,requests){
   if(rhId==null||!String(rhId).trim())continue;
   add(rhId,'Folga aprovada','Controle de Escala · trabalho em '+record.date.split('-').reverse().join('/'));
  }
+ const calls=new Set();
+ for(const record of scale?.records||[]){if(!record||record.date!==date||record.state==='cancelled')continue;const employee=employees.get(String(record.employee)),rhId=employee?.rhId??employee?.code;if(rhId!=null&&String(rhId).trim())calls.add(String(rhId))}
+ for(const employee of roster){
+  if(!employee||employee.id==null)continue;
+  const id=String(employee.id),schedule=presenceTwelveHourSchedule(employee),anchor=schedule?.reference;
+  if(!anchor||calls.has(id))continue;
+  const elapsed=(Date.parse(date+'T00:00:00Z')-Date.parse(anchor+'T00:00:00Z'))/86400000;
+  if(Number.isInteger(elapsed)&&elapsed>=-1&&Math.abs(elapsed)%2===1&&!presenceEvidence(dataset,date,id,employee.shift,employee.schedule).count)add(id,'Descanso previsto (12/36)','Escala alternada informada no cadastro');
+ }
  return result;
 }
 
 function presencePendingSummary(employees,dataset,date,reviews,rh,scale,requests){
- const justifications=presenceJustifications(rh,date,scale,requests);
+ const justifications=presenceJustifications(rh,date,scale,requests,employees,dataset);
  const rows=presenceRows(employees,dataset,date,reviews,justifications);
  const counts=new Map();
  for(const row of rows){if(!counts.has(row.shift))counts.set(row.shift,0);if(row.pending&&!row.justified&&row.decision==='pending')counts.set(row.shift,counts.get(row.shift)+1)}
@@ -87,4 +103,4 @@ function presencePendingSummary(employees,dataset,date,reviews,rh,scale,requests
  return {total:byShift.reduce((sum,item)=>sum+item.count,0),byShift};
 }
 
-function presenceReviewLabel(row){return row.autoChecked?PRESENCE_LABELS.system:PRESENCE_LABELS[row.decision]||PRESENCE_LABELS.pending}
+function presenceReviewLabel(row){return row.autoChecked?(row.systemInfo.every(info=>info.label==='Descanso previsto (12/36)')?'Descanso previsto':PRESENCE_LABELS.system):PRESENCE_LABELS[row.decision]||PRESENCE_LABELS.pending}
